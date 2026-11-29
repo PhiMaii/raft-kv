@@ -93,8 +93,13 @@ pub enum ReadMode {
 pub struct PeerAddress {
     /// The member's id.
     pub id: u64,
-    /// The member's address, as `host:port`.
+    /// Where this node reaches the member, as `host:port`.
     pub address: String,
+    /// Where clients reach the member, if not at `address`: the address in
+    /// the leader hints this node gives clients, for example when nodes
+    /// talk over an internal network or through a proxy.
+    #[serde(default)]
+    pub client_address: Option<String>,
 }
 
 fn default_tick_ms() -> u64 {
@@ -221,6 +226,7 @@ mod tests {
         let config = parse(VALID).expect("valid");
         assert_eq!(config.id, 1);
         assert_eq!(config.peers.len(), 2);
+        assert_eq!(config.peers[0].client_address, None);
         assert_eq!(config.tick(), Duration::from_millis(10));
         assert_eq!(config.request_timeout(), Duration::from_secs(5));
         assert_eq!(config.read_mode, ReadMode::ReadIndex);
@@ -231,6 +237,20 @@ mod tests {
         let log_reads: ServerConfig =
             toml::from_str(&format!("read_mode = \"log\"\n{VALID}")).expect("valid");
         assert_eq!(log_reads.read_mode, ReadMode::Log);
+    }
+
+    #[test]
+    fn peers_can_name_a_separate_address_for_clients() {
+        let text = VALID.replace(
+            "address = \"127.0.0.1:7002\"",
+            "address = \"10.0.0.2:7002\"\n        client_address = \"db2.example.com:7002\"",
+        );
+        let config = parse(&text).expect("valid");
+        assert_eq!(config.peers[0].address, "10.0.0.2:7002");
+        assert_eq!(
+            config.peers[0].client_address.as_deref(),
+            Some("db2.example.com:7002")
+        );
     }
 
     #[test]

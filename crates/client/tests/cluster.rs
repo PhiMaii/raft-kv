@@ -91,6 +91,7 @@ impl Cluster {
                     .map(|peer| PeerAddress {
                         id: peer,
                         address: addresses[usize::try_from(peer - 1).expect("small")].to_string(),
+                        client_address: None,
                     })
                     .collect();
                 let mut config = ServerConfig {

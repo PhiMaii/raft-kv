@@ -182,7 +182,10 @@ pub async fn start(config: ServerConfig, data_dir: DataDir) -> Result<Server, St
         let sender = Peer::spawn(peer_id, &uri, PeerConfig::default())
             .map_err(|error| StartError::Config(ConfigError::Invalid(error.to_string())))?;
         peers.insert(peer_id, sender);
-        addresses.insert(peer_id, peer.address.clone());
+        // Leader hints tell clients where to go, so they carry the address
+        // clients use.
+        let client_address = peer.client_address.as_ref().unwrap_or(&peer.address);
+        addresses.insert(peer_id, client_address.clone());
     }
 
     let listener = TcpListener::bind(config.listen)
