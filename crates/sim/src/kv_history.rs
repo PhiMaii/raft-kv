@@ -74,6 +74,9 @@ pub struct KvCheckError {
     pub key: Vec<u8>,
     /// What went wrong, including the operations involved.
     pub details: String,
+    /// Whether the search only ran out of steps: the history may well be
+    /// linearizable, but the check could not show it in time.
+    pub inconclusive: bool,
 }
 
 impl fmt::Display for KvCheckError {
@@ -94,7 +97,9 @@ pub fn check_kv_history(history: &[KvOp], budget: u64) -> Result<(), KvCheckErro
         by_key.entry(op.input.key()).or_default().push(op.clone());
     }
     for (key, ops) in by_key {
-        let details = match linearizability::check(&KvModel, &ops, budget) {
+        let result = linearizability::check(&KvModel, &ops, budget);
+        let inconclusive = result == CheckResult::Inconclusive;
+        let details = match result {
             CheckResult::Linearizable => continue,
             CheckResult::Inconclusive => format!(
                 "gave up after {budget} search steps on {} operations",
@@ -121,6 +126,7 @@ pub fn check_kv_history(history: &[KvOp], budget: u64) -> Result<(), KvCheckErro
         return Err(KvCheckError {
             key: key.to_vec(),
             details,
+            inconclusive,
         });
     }
     Ok(())
