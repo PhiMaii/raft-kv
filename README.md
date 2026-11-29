@@ -107,6 +107,7 @@ on every tick. Any failing seed reproduces exactly.
 cargo nextest run --workspace                     # unit, cluster and simulation tests
 cargo run -p sim --release -- --seeds 10000       # 10,000 simulation seeds
 scripts/sim-mutations.sh                          # does the simulator catch injected bugs?
+target/release/raft-kv chaos --runs 20            # real processes: kill -9, pauses, partitions
 ```
 
 See [Testing methodology](docs/src/testing.md) for the fault model, the

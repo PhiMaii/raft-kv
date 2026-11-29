@@ -121,6 +121,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   injected bug goes uncaught; both jobs write JSON (`raft-kv-sim --json`,
   `MUTATIONS_JSON`), and the site turns the latest results into README
   badges.
+- `chaos` and `raft-kv chaos`: runs real server processes, kills them with
+  SIGKILL, pauses them with SIGSTOP and partitions them through per-link TCP
+  proxies that drop or stall connections, often aimed at the leader, while
+  clients record a history that is checked for linearizability.
+  `scripts/chaos-mutations.sh` checks that it catches injected bugs.
 - A local five-node cluster: `scripts/cluster.sh` (start, stop, kill and
   restart single nodes, status, logs, clean), `docker-compose.yml` with a
   `Dockerfile`, and example configurations in `config/`.
