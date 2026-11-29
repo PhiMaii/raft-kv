@@ -82,6 +82,37 @@ enum Commands {
         #[command(flatten)]
         options: BenchArgs,
     },
+    /// Start clusters of real processes, kill, pause and partition them,
+    /// and check that the clients' histories are linearizable.
+    Chaos(ChaosArgs),
+}
+
+#[derive(Debug, Args)]
+struct ChaosArgs {
+    /// Number of runs, each with a fresh cluster.
+    #[arg(long, default_value_t = 1)]
+    runs: u64,
+    /// Seed of the first run; run i uses seed + i.
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Seconds of faults and workload per run.
+    #[arg(long, default_value_t = 30.0)]
+    duration: f64,
+    /// Nodes per cluster.
+    #[arg(long, default_value_t = 5)]
+    nodes: usize,
+    /// Concurrent clients.
+    #[arg(long, default_value_t = 8)]
+    clients: usize,
+    /// Distinct keys.
+    #[arg(long, default_value_t = 5)]
+    keys: u64,
+    /// Where to put each run's data and logs. Failed runs are kept there.
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// Keep the files of passing runs too.
+    #[arg(long)]
+    keep: bool,
 }
 
 #[derive(Debug, Args)]
@@ -220,6 +251,58 @@ async fn run(command: Commands) -> Result<ExitCode, Box<dyn std::error::Error>> 
             Ok(ExitCode::SUCCESS)
         }
         Commands::Bench { cluster, options } => run_bench(cluster, options).await,
+        Commands::Chaos(options) => run_chaos(options).await,
+    }
+}
+
+async fn run_chaos(options: ChaosArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let binary = std::env::current_exe()?;
+    let base = options.dir.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("raft-kv-chaos-{}", std::process::id()))
+    });
+    let mut failed = Vec::new();
+    for seed in options.seed..options.seed + options.runs {
+        let dir = base.join(format!("seed-{seed}"));
+        std::fs::create_dir_all(&dir)?;
+        let mut config = chaos::ChaosConfig::new(binary.clone(), dir.clone(), seed);
+        config.nodes = options.nodes;
+        config.clients = options.clients;
+        config.keys = options.keys;
+        config.duration = Duration::try_from_secs_f64(options.duration)?;
+        match chaos::run(&config).await {
+            Ok(report) => {
+                println!(
+                    "seed {seed}: ok; {} operations completed, {} unknown; {} kills, {} pauses, \
+                     {} partitions ({} aimed at the leader)",
+                    report.completed,
+                    report.unknown,
+                    report.kills,
+                    report.pauses,
+                    report.partitions,
+                    report.leader_faults
+                );
+                if !options.keep {
+                    std::fs::remove_dir_all(&dir)?;
+                }
+            }
+            Err(failure) => {
+                std::fs::write(dir.join("events.txt"), failure.events.join("\n") + "\n")?;
+                std::fs::write(dir.join("history.txt"), failure.history.join("\n") + "\n")?;
+                println!("seed {seed}: FAILED: {}", failure.error);
+                for line in failure.events.iter().rev().take(15).rev() {
+                    println!("    {line}");
+                }
+                println!("    logs, events and history: {}", dir.display());
+                failed.push(seed);
+            }
+        }
+    }
+    if failed.is_empty() {
+        let _ = std::fs::remove_dir(&base);
+        Ok(ExitCode::SUCCESS)
+    } else {
+        println!("failed seeds: {failed:?}");
+        Ok(ExitCode::FAILURE)
     }
 }
 

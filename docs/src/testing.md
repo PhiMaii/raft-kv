@@ -14,7 +14,8 @@ raft-kv is tested at four levels:
 3. **Linearizability checking** of the operation histories recorded in
    simulation and in real-process runs.
 4. **Real-process fault injection**: five real server processes with
-   `kill -9`, paused processes and network partitions.
+   `kill -9`, paused processes and network partitions (see
+   [Chaos testing](#chaos-testing-with-real-processes)).
 
 ## Current coverage
 
@@ -346,6 +347,91 @@ Any seed that ever fails is added to `crates/sim/regressions.txt` with a
 comment pointing to its entry in the [bug log](bugs.md). These seeds run on
 every `cargo test`.
 
+## Chaos testing with real processes
+
+The simulator runs `raft-core` and `storage` with a simulated network and
+disk. `raft-kv chaos` (`crates/chaos`) tests what actually ships: real
+`raft-kv server` processes that talk gRPC over TCP and sync to a real disk.
+
+### How a run works
+
+1. Start a fresh cluster of five processes. Every node reaches every other
+   node through a TCP proxy of its own, one per direction of each link, so
+   the harness can cut a single direction.
+2. For the run's duration (30 s by default), eight clients built on the
+   client library read, write, delete and compare-and-swap five keys, and
+   record every operation's invocation and result. Clients differ in how
+   much they read (90 %, 50 % or 30 % of their operations): one that mostly
+   reads stays with the node it believes is leader for a long time, even
+   one deposed behind a partition. A request that fails
+   after the client library's retries is recorded with an **unknown**
+   outcome: it may or may not have taken effect.
+3. Meanwhile, every 0.3–1.5 s, the harness injects a fault and undoes it
+   0.5–3 s later. Half of the faults are aimed at the current leader:
+   - **kill** a node with SIGKILL and restart it from its data directory;
+   - **pause** a node with SIGSTOP and resume it with SIGCONT;
+   - **partition** the network: isolate a node, split off a minority, or
+     cut one direction of one link. A cut either **drops** connections, so
+     the sender sees resets, or **stalls** them, so no bytes move and
+     everything in flight arrives late once the link heals. An isolated
+     node stays cut off for 1–5 s, long enough for the rest to elect a new
+     leader and complete writes while an isolated leader still believes it
+     leads.
+
+   Killed and paused nodes together stay a minority, so that the cluster
+   can make progress between faults; partitions can still leave it without
+   a majority for a while. A node's disk is never wiped: a node that lost
+   its data must not rejoin under its old id.
+4. Heal everything. The cluster must converge within a minute: one leader,
+   every node applied up to its commit index. A node that exited on its own
+   fails the run.
+5. Read every key once more, so that a lost acknowledged write shows up as
+   a stale read, then check the whole history with the same
+   linearizability checker as the simulator.
+
+A failed run keeps its directory with each node's log, the fault schedule
+(`events.txt`) and the history (`history.txt`).
+
+### Results
+
+20 runs of 30 s each (`raft-kv chaos --runs 20 --seed 100`), five nodes on
+one laptop, all passed: 133,639 operations completed and 93 with an
+unknown outcome (at most 11 in one run), all linearizable, under 552
+faults: 178 kills, 113 pauses and 261 partitions, 283 of them aimed at the
+leader.
+
+Does the harness find real bugs? `scripts/chaos-mutations.sh` injects
+known bugs into the real binary and counts the runs that catch each (5 runs
+of 20 s each):
+
+| Injected bug | Runs that caught it |
+|---|---|
+| The leader serves reads without confirming its leadership | 1 of 5 |
+| Followers answer reads from their own state | 5 of 5 |
+| The state machine applies a retried request again | 4 of 5 |
+
+Every catch was a history that is not linearizable. Stale reads from a
+deposed leader need the rarest timing, as in the simulator; at first the
+harness never caught them, because leader hints sent clients through the
+proxies, so an isolated leader was cut off from clients too. Peers now
+name a separate `client_address` for hints, and clients reach every node
+directly.
+
+### Limits
+
+- **A process crash is not a power failure.** SIGKILL ends the process,
+  but the operating system still writes out what the process wrote, synced
+  or not. So these runs cannot catch a missing or misplaced fsync; the
+  simulator's `SimDisk`, which loses unsynced data on every crash, covers
+  that.
+- Clients reach every node directly, also when they follow a leader hint
+  (`client_address`): a partition separates nodes from each other, never
+  clients from nodes.
+- Real timing varies, so a seed fixes the fault schedule and the workload,
+  but not the exact interleaving; a failing run does not replay. Its logs,
+  events and history are what is left to debug with.
+- All processes run on one machine.
+
 ## Running the tests
 
 ```sh
@@ -363,6 +449,13 @@ cargo run -p sim --release -- --seed 1234
 
 # Check that the simulator catches injected bugs
 scripts/sim-mutations.sh 1000
+
+# Real processes under faults: 20 runs of 30 s
+cargo build --release -p cli
+target/release/raft-kv chaos --runs 20
+
+# Check that the chaos harness catches injected bugs
+scripts/chaos-mutations.sh
 ```
 
 A nightly CI job runs 10,000 new seeds every night, starting at a different

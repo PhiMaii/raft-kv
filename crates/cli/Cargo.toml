@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 bench = { path = "../bench" }
+chaos = { path = "../chaos" }
 clap = { version = "4", features = ["derive", "env"] }
 client = { path = "../client" }
 raft-core = { path = "../raft-core" }

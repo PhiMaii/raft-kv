@@ -29,6 +29,7 @@ async fn a_short_run_measures_reads_and_writes() {
                 .map(|peer| PeerAddress {
                     id: peer,
                     address: addresses[usize::try_from(peer - 1).expect("small")].clone(),
+                    client_address: None,
                 })
                 .collect(),
             tick_ms: 10,

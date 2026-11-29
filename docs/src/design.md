@@ -419,6 +419,15 @@ A tick is 10 ms, so elections time out after 150–300 ms and leaders send
 heartbeats every 50 ms. If a write to disk fails, the node stops: it can no
 longer keep the promises its votes and acknowledgements made.
 
+### Addresses
+
+Each peer in the configuration has an `address`, where this node reaches
+it, and optionally a `client_address`, where clients reach it. Leader
+hints and the status report use the client address. The two differ when
+nodes talk over an internal network or through a proxy; the chaos harness
+routes node-to-node traffic through proxies this way while clients connect
+directly.
+
 ### A lost data directory
 
 A node refuses to start if its data directory does not exist, unless it is
