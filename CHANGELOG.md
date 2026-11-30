@@ -126,6 +126,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   proxies that drop or stall connections, often aimed at the leader, while
   clients record a history that is checked for linearizability.
   `scripts/chaos-mutations.sh` checks that it catches injected bugs.
+- `server`: Prometheus metrics at `GET /metrics` when `metrics_listen` is
+  set: term, role, commit, apply, log and snapshot index, elections and
+  leader changes, replication lag per follower, batch sizes, fsync and
+  request latency, request outcomes, snapshots. Served by a minimal
+  HTTP/1.1 responder (`server::http`). The local and Docker configurations
+  enable it on ports 9101–9105.
+- `raft-kv dashboard` and `scripts/cluster.sh dashboard`: a live view of
+  every node's role, term and log progress, with a timeline of leader
+  changes and unreachable nodes.
+- `raft-core`: `Raft::followers` reports each follower's replication
+  progress while leader.
 - A local five-node cluster: `scripts/cluster.sh` (start, stop, kill and
   restart single nodes, status, logs, clean), `docker-compose.yml` with a
   `Dockerfile`, and example configurations in `config/`.
