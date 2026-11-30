@@ -221,3 +221,43 @@ fn a_node_without_its_data_refuses_to_start() {
     assert!(stderr.contains("does not exist"), "{stderr}");
     assert!(!dir.path().join("lost").exists());
 }
+
+#[test]
+fn the_dashboard_reports_every_node() {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let cluster = Cluster::start();
+    cluster.wait_for("a leader among five nodes", |rows| {
+        rows.len() == NODES && leaders(rows).len() == 1
+    });
+    let mut dashboard = Process(
+        Command::new(BIN)
+            .args(["dashboard", "--listen", "127.0.0.1:0"])
+            .env("RAFT_KV_CLUSTER", cluster.addresses.join(","))
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start the dashboard"),
+    );
+    let mut line = String::new();
+    BufReader::new(dashboard.0.stdout.as_mut().expect("stdout"))
+        .read_line(&mut line)
+        .expect("the dashboard prints its address");
+    let address = line
+        .trim()
+        .strip_prefix("dashboard: http://")
+        .expect("an address")
+        .to_owned();
+
+    let get = |path: &str| {
+        let mut stream = std::net::TcpStream::connect(&address).expect("connect");
+        write!(stream, "GET {path} HTTP/1.1\r\n\r\n").expect("send");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).expect("read");
+        response
+    };
+    assert!(get("/").contains("<title>raft-kv cluster</title>"));
+    let status = get("/api/status");
+    let body = status.split_once("\r\n\r\n").expect("a body").1;
+    assert_eq!(body.matches("\"reachable\":true").count(), NODES, "{body}");
+    assert_eq!(body.matches("\"role\":\"leader\"").count(), 1, "{body}");
+}
