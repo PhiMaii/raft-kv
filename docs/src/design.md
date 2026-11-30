@@ -495,6 +495,11 @@ sends its latest snapshot with `InstallSnapshot` messages instead:
   asks for the beginning.
 - Each chunk carries the leader's `read_round`, so followers receiving a
   snapshot still help confirm ReadIndex reads.
+- Chunks travel on the same ordered stream as every other message to that
+  follower. [ADR 0005](adr/0005-one-way-message-streams.md) expected
+  snapshots to get a stream of their own so that they could not delay
+  heartbeats; stop-and-wait makes that unnecessary, because at most one
+  chunk (1 MiB) is ever queued ahead of the next heartbeat.
 
 Once the follower has every byte, it installs the snapshot:
 

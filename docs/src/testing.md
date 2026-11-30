@@ -123,8 +123,9 @@ raft-kv is tested at four levels:
   retried compare-and-swap that gets its original answer, rejections, leader
   hints and a request without a header.
 
-  The simulator does not cover this crate; the real-process harness
-  (milestone 14) will.
+  The simulator does not cover this crate; the
+  [chaos harness](#chaos-testing-with-real-processes) does, with real
+  connections that are dropped, stalled and reconnected.
 
 - **Cluster tests with the client library** (`crates/client/tests/cluster.rs`):
   three nodes in one process, each in a Tokio runtime of its own so it can

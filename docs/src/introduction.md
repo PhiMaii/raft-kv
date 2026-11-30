@@ -18,5 +18,6 @@ This book collects everything needed to understand and check the system:
 - the **API reference** generated from the code, starting at
   [`raft_core`](api/raft_core/index.html) (only on the published site).
 
-The project is a work in progress. Pages describe the current state of the
-code; planned work is marked as such.
+This is version 0.1.0. Pages describe the code as released; planned work is
+marked as such, and the [changelog](https://github.com/PhiMaii/raft-kv/blob/main/CHANGELOG.md)
+lists what each version contains.

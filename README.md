@@ -14,9 +14,11 @@ real failures, with evidence for that correctness that anyone can reproduce
 from this repository: deterministic simulation testing, a linearizability
 checker, and a real-process fault-injection harness.
 
-> **Status: work in progress.** The milestones are listed in the
-> [specification](docs/src/spec.md#4-suggested-milestones-16-weeks).
-> Sections marked _TBD_ below are filled in as each milestone lands.
+> **Status: v0.1.0.** Everything the [specification](docs/src/spec.md)
+> lists for the first version is in: elections, replication, ReadIndex
+> reads, snapshots, batching, client sessions, metrics, and the simulator,
+> checker, chaos harness and benchmarks that back the claims below. What it
+> deliberately leaves out is listed under [Limitations](#limitations).
 
 ## Guarantees
 
@@ -28,6 +30,19 @@ checker, and a real-process fault-injection harness.
   stops accepting writes until enough nodes come back, instead of losing data.
 - **Not covered:** Byzantine faults, a majority of nodes losing their disks,
   and wide-area deployments.
+
+## Evidence
+
+Every claim comes with the command that reproduces it.
+
+| Claim | Result | Reproduce |
+|---|---|---|
+| Raft's safety properties and linearizability hold in simulation | 10,000 new seeds every night, 0 failures (badge above) | `cargo run -p sim --release -- --seeds 10000` |
+| The simulator catches real bugs | 11 of 11 injected Raft, storage, ReadIndex, snapshot and session bugs caught over 1,000 seeds | `scripts/sim-mutations.sh 1000` |
+| Real processes stay linearizable under faults | 20 runs, 133,639 operations, 552 kills, pauses and partitions, 0 violations | `target/release/raft-kv chaos --runs 20 --seed 100` |
+| The chaos harness catches real bugs | 3 of 3 injected bugs caught | `scripts/chaos-mutations.sh` |
+| The tests find bugs before users do | 5 bugs found and fixed, each with a regression test | [bug log](docs/src/bugs.md) |
+| Performance | see [Results](#results) | `scripts/bench.sh record v0.1.0` |
 
 ## Architecture
 
@@ -52,9 +67,9 @@ seed-driven simulator.
 
 ## Quickstart
 
-You need a Rust toolchain ([rustup](https://rustup.rs)); everything else,
-including the Protocol Buffers compiler, comes with the build. Start a
-five-node cluster on ports 7001–7005:
+You need Rust 1.88 or later ([rustup](https://rustup.rs)); everything
+else, including the Protocol Buffers compiler, comes with the build. Start
+a five-node cluster on ports 7001–7005:
 
 ```sh
 scripts/cluster.sh start
@@ -115,32 +130,35 @@ pauses, all driven by one seed, while Raft's safety properties are checked
 on every tick. Any failing seed reproduces exactly.
 
 ```sh
-cargo nextest run --workspace                     # unit, cluster and simulation tests
+cargo test --workspace                            # unit, cluster and simulation tests
 cargo run -p sim --release -- --seeds 10000       # 10,000 simulation seeds
 scripts/sim-mutations.sh                          # does the simulator catch injected bugs?
 target/release/raft-kv chaos --runs 20            # real processes: kill -9, pauses, partitions
 ```
 
 See [Testing methodology](docs/src/testing.md) for the fault model, the
-invariants, and how the simulator was checked against known Raft bugs.
+invariants, and how the simulator and the chaos harness were checked
+against known bugs.
 
 ## Results
 
 Three nodes on one laptop (Apple M3, internal SSD, real `F_FULLFSYNC`),
-32 closed-loop clients, 100-byte values:
+32 closed-loop clients, 100-byte values. Each number is the median of three
+runs, recorded for v0.1.0 (commit `272641d`):
 
 | Workload | Throughput | p50 | p99 |
 |---|---|---|---|
-| Writes only | 1,620 ops/s | 19.6 ms | 30.1 ms |
-| 95 % reads (ReadIndex) | 4,169 ops/s | 6.9 ms (reads) | 20.8 ms (reads) |
-| 95 % reads through the log | 1,593 ops/s | 19.7 ms (reads) | 32.1 ms (reads) |
-| Writes, 128 clients | 5,949 ops/s | 21.1 ms | 49.4 ms |
+| Writes only | 1,457 ops/s | 21.5 ms | 37.1 ms |
+| 95 % reads (ReadIndex) | 3,727 ops/s | 7.6 ms (reads) | 22.4 ms (reads) |
+| 95 % reads through the log | 1,513 ops/s | 20.8 ms (reads) | 36.5 ms (reads) |
+| Writes, 128 clients | 6,204 ops/s | 20.5 ms | 32.1 ms |
 
 All three nodes share one SSD, and syncs from different processes queue
 behind each other, so these numbers say more about the laptop's disk than
 about a deployed cluster. [Benchmarks](docs/src/benchmarks.md) has every
-scenario, the analysis, and the exact command to reproduce them:
-`scripts/bench.sh matrix`.
+scenario, the analysis, and the exact commands to reproduce them:
+`scripts/bench.sh record LABEL` for these medians, `scripts/bench.sh matrix`
+for single runs.
 
 Every milestone is measured again the same way (three runs each, the
 median kept) and recorded in `bench/history/`. The site renders that
@@ -149,6 +167,21 @@ history on every push:
 [![Throughput per milestone](https://phimaii.github.io/raft-kv/graphs/apple-m3-16gib-macos/throughput.svg)](https://phimaii.github.io/raft-kv/graphs/apple-m3-16gib-macos/throughput.svg)
 
 [![A/B comparisons](https://phimaii.github.io/raft-kv/graphs/apple-m3-16gib-macos/comparisons.svg)](https://phimaii.github.io/raft-kv/graphs/apple-m3-16gib-macos/comparisons.svg)
+
+## Limitations
+
+- **Fixed membership.** The cluster's members are set in the configuration;
+  adding or replacing a node needs membership changes, which are not
+  implemented. A node that lost its disk must therefore not rejoin.
+- **No PreVote or CheckQuorum.** A node returning from a partition can
+  force a needless election, and a leader cut off from the majority keeps
+  believing it leads (ReadIndex keeps its reads correct regardless).
+- **No TLS or authentication** between nodes or for clients.
+- **Benchmarks come from one laptop**, with every node on the same SSD.
+  Numbers on separate Linux machines are still to come.
+
+These are listed with others as future work in
+[section 5 of the specification](docs/src/spec.md#5-future-features).
 
 ## Documentation
 
