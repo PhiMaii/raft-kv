@@ -23,6 +23,8 @@
 
 mod config;
 mod handler;
+pub mod http;
+mod metrics;
 mod node;
 
 use std::collections::BTreeMap;
@@ -45,6 +47,8 @@ use transport::{KvService, Peer, PeerConfig, RaftService};
 pub use config::{ConfigError, PeerAddress, ReadMode, ServerConfig};
 
 use crate::handler::Handler;
+use crate::http::HttpResponse;
+use crate::metrics::Metrics;
 use crate::node::Node;
 
 /// What to do if the data directory does not exist.
@@ -121,6 +125,7 @@ pub struct Server {
     address: SocketAddr,
     node: JoinHandle<Result<(), StorageError>>,
     grpc: JoinHandle<Result<(), tonic::transport::Error>>,
+    metrics: Option<(SocketAddr, JoinHandle<()>)>,
 }
 
 /// Capacity of the channel from the Raft service to the node.
@@ -197,13 +202,25 @@ pub async fn start(config: ServerConfig, data_dir: DataDir) -> Result<Server, St
 
     let (inbox, inbox_receiver) = mpsc::channel(INBOX);
     let (requests, request_receiver) = mpsc::channel(REQUESTS);
-    let handler = Handler::new(requests, config.request_timeout(), config.read_mode);
+    let metrics = Metrics::new();
+    let handler = Handler::new(
+        requests,
+        config.request_timeout(),
+        config.read_mode,
+        Arc::clone(&metrics),
+    );
     let grpc = tonic::transport::Server::builder()
         .add_service(RaftService::new(id, inbox).into_server())
         .add_service(KvService::new(Arc::new(handler)).into_server())
         .serve_with_incoming(TcpListenerStream::new(listener));
 
+    let metrics_endpoint = match config.metrics_listen {
+        Some(listen) => Some(serve_metrics(listen, Arc::clone(&metrics), id).await?),
+        None => None,
+    };
+
     let node = Node::new(raft, storage, kv, peers, addresses)
+        .with_metrics(metrics)
         .with_snapshot_threshold(config.snapshot_threshold_bytes)
         .with_send_before_persist(config.send_before_persist);
     let span = tracing::info_span!("node", id = id.0);
@@ -217,6 +234,7 @@ pub async fn start(config: ServerConfig, data_dir: DataDir) -> Result<Server, St
         address,
         node,
         grpc,
+        metrics: metrics_endpoint,
     })
 }
 
@@ -249,7 +267,41 @@ impl Server {
     pub fn stop(&self) {
         self.node.abort();
         self.grpc.abort();
+        if let Some((_, task)) = &self.metrics {
+            task.abort();
+        }
     }
+
+    /// Where the metrics endpoint listens, if it is enabled.
+    pub fn metrics_address(&self) -> Option<SocketAddr> {
+        self.metrics.as_ref().map(|(address, _)| *address)
+    }
+}
+
+/// Serves `GET /metrics` on `listen`.
+async fn serve_metrics(
+    listen: SocketAddr,
+    metrics: Arc<Metrics>,
+    id: NodeId,
+) -> Result<(SocketAddr, JoinHandle<()>), StartError> {
+    let listener = TcpListener::bind(listen)
+        .await
+        .map_err(|error| StartError::Bind(listen, error))?;
+    let address = listener
+        .local_addr()
+        .map_err(|error| StartError::Bind(listen, error))?;
+    let task = tokio::spawn(http::serve(listener, move |path: String| {
+        let metrics = Arc::clone(&metrics);
+        async move {
+            if path == "/metrics" {
+                HttpResponse::ok("text/plain; version=0.0.4; charset=utf-8", metrics.encode())
+            } else {
+                HttpResponse::not_found()
+            }
+        }
+    }));
+    info!(node = id.0, %address, "serving metrics at /metrics");
+    Ok((address, task))
 }
 
 /// Seeds the node's election timeouts. Each node and each start gets a

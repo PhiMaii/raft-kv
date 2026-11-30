@@ -40,6 +40,7 @@ async fn a_short_run_measures_reads_and_writes() {
             batch_appends: true,
             max_append_bytes: 1 << 20,
             send_before_persist: true,
+            metrics_listen: None,
         };
         servers.push(
             server::start(config, DataDir::CreateIfMissing)

@@ -107,6 +107,7 @@ impl Cluster {
                     batch_appends: true,
                     max_append_bytes: 1 << 20,
                     send_before_persist: true,
+                    metrics_listen: None,
                 };
                 configure(&mut config);
                 let mut node = Node {
@@ -332,9 +333,67 @@ fn a_node_without_its_data_directory_refuses_to_start() {
         batch_appends: true,
         max_append_bytes: 1 << 20,
         send_before_persist: true,
+        metrics_listen: None,
     };
     let runtime = Runtime::new().expect("runtime");
     let result = runtime.block_on(server::start(config, DataDir::MustExist));
     assert!(matches!(result, Err(StartError::MissingDataDir(dir)) if dir == missing));
     assert!(!missing.exists(), "nothing was created");
+}
+
+/// `GET path` on a local HTTP endpoint; returns the body.
+fn http_get(address: SocketAddr, path: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).expect("connect");
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("send");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read");
+    let (head, body) = response.split_once("\r\n\r\n").expect("a response");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    body.to_owned()
+}
+
+#[test]
+fn every_node_exports_prometheus_metrics() {
+    let ports = free_addresses(3);
+    let cluster = Cluster::start_with(3, |config| {
+        config.metrics_listen = Some(ports[usize::try_from(config.id - 1).expect("small")]);
+    });
+    let leader = cluster.leader();
+    let mut client = cluster.client(&[0, 1, 2]);
+    cluster.block_on(async {
+        client.put(b"k".to_vec(), b"v".to_vec()).await.expect("put");
+        client.get(b"k".to_vec()).await.expect("get");
+    });
+
+    let text = http_get(ports[leader], "/metrics");
+    for name in [
+        "raftkv_term ",
+        "raftkv_role{role=\"leader\"} 1",
+        "raftkv_role{role=\"follower\"} 0",
+        "raftkv_commit_index ",
+        "raftkv_applied_index ",
+        "raftkv_last_log_index ",
+        "raftkv_snapshot_index ",
+        "raftkv_elections_total ",
+        "raftkv_leader_changes_total ",
+        "raftkv_replication_lag_entries{peer=",
+        "raftkv_batch_entries_bucket",
+        "raftkv_fsync_seconds_bucket",
+        "raftkv_snapshots_taken_total ",
+        "raftkv_snapshots_installed_total ",
+        "raftkv_requests_total{operation=\"put\",outcome=\"ok\"} 1",
+        "raftkv_requests_total{operation=\"get\",outcome=\"ok\"} 1",
+        "raftkv_request_seconds_bucket{le=",
+    ] {
+        assert!(text.contains(name), "missing {name:?} in:\n{text}");
+    }
+    // The leader reports both followers' lag; a follower reports none.
+    assert_eq!(
+        text.matches("raftkv_replication_lag_entries{peer=").count(),
+        2
+    );
+    let follower = http_get(ports[(leader + 1) % 3], "/metrics");
+    assert!(follower.contains("raftkv_role{role=\"follower\"} 1"));
+    assert!(!follower.contains("raftkv_replication_lag_entries{peer="));
 }

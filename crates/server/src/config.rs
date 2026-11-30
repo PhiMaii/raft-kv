@@ -72,6 +72,10 @@ pub struct ServerConfig {
     /// to its followers (Raft dissertation §10.2.1).
     #[serde(default = "default_true")]
     pub send_before_persist: bool,
+    /// Where to serve Prometheus metrics over HTTP (`GET /metrics`). No
+    /// metrics endpoint if absent.
+    #[serde(default)]
+    pub metrics_listen: Option<SocketAddr>,
 }
 
 /// How the leader serves linearizable reads.
@@ -234,6 +238,7 @@ mod tests {
         assert_eq!(config.retained_entries, 1024);
         assert!(config.batch_appends && config.send_before_persist);
         assert_eq!(config.max_append_bytes, 1 << 20);
+        assert_eq!(config.metrics_listen, None);
         let log_reads: ServerConfig =
             toml::from_str(&format!("read_mode = \"log\"\n{VALID}")).expect("valid");
         assert_eq!(log_reads.read_mode, ReadMode::Log);
