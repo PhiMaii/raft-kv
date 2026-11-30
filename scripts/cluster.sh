@@ -8,6 +8,7 @@
 #   scripts/cluster.sh start N      start node N again from its data directory
 #   scripts/cluster.sh status       show every node's role, term and log progress
 #   scripts/cluster.sh logs N       follow node N's log
+#   scripts/cluster.sh dashboard    serve a live view of the cluster at http://127.0.0.1:8080
 #   scripts/cluster.sh clean        stop all nodes and delete all data
 #
 # Data and logs live in data/ (git-ignored). A brand-new cluster is created
@@ -111,6 +112,10 @@ case "$command" in
     [[ -x "$BIN" ]] || build
     RAFT_KV_CLUSTER="$(cluster)" "$BIN" status
     ;;
+  dashboard)
+    [[ -x "$BIN" ]] || build
+    RAFT_KV_CLUSTER="$(cluster)" "$BIN" dashboard
+    ;;
   logs)
     [[ $# -ge 2 ]] || { echo "usage: $0 logs N" >&2; exit 1; }
     check_node "$2"
@@ -122,7 +127,7 @@ case "$command" in
     echo "deleted $DATA/"
     ;;
   *)
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

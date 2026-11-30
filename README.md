@@ -80,6 +80,17 @@ scripts/cluster.sh start 3     # node 3 recovers from disk and catches up
 scripts/cluster.sh clean       # stop everything and delete the data
 ```
 
+To watch it happen, keep a live view open in a browser while you kill
+nodes; it lists every leader change as it happens:
+
+```sh
+scripts/cluster.sh dashboard   # http://127.0.0.1:8080
+```
+
+Each node also serves Prometheus metrics: term, role, commit and apply
+index, elections, replication lag per follower, batch sizes, fsync and
+request latency, at `http://127.0.0.1:9101/metrics` … `9105`.
+
 Logs are in `data/logs/`, data in `data/node1` … `data/node5`.
 
 ### With Docker

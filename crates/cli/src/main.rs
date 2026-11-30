@@ -1,5 +1,7 @@
 //! Command-line entry point: run a node, issue requests, run benchmarks and chaos tests.
 
+mod dashboard;
+
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -85,6 +87,14 @@ enum Commands {
     /// Start clusters of real processes, kill, pause and partition them,
     /// and check that the clients' histories are linearizable.
     Chaos(ChaosArgs),
+    /// Serve a page that shows the cluster's state live.
+    Dashboard {
+        #[command(flatten)]
+        cluster: ClusterArgs,
+        /// Where to serve the page.
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        listen: std::net::SocketAddr,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -252,6 +262,10 @@ async fn run(command: Commands) -> Result<ExitCode, Box<dyn std::error::Error>> 
         }
         Commands::Bench { cluster, options } => run_bench(cluster, options).await,
         Commands::Chaos(options) => run_chaos(options).await,
+        Commands::Dashboard { cluster, listen } => {
+            dashboard::serve(listen, cluster.cluster).await?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

@@ -10,10 +10,11 @@ publish.workspace = true
 
 [dependencies]
 kv = { path = "../kv" }
+prometheus-client = "0.26"
 raft-core = { path = "../raft-core" }
 serde = { version = "1", features = ["derive"] }
 storage = { path = "../storage" }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 toml = "1"
 tonic = "0.14"

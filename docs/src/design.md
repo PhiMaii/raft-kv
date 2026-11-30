@@ -527,3 +527,45 @@ operation.
 After a restart, the node's log starts at the first stored entry. Its
 commit and applied index start at the snapshot, and the server rebuilds
 its `KvStore` from the snapshot before replaying the rest of the log.
+
+## Observability
+
+### Metrics
+
+With `metrics_listen` set, a node serves Prometheus metrics at
+`GET /metrics` (the local and Docker configurations use ports 9101–9105).
+The node loop updates the Raft gauges once per round and times its own
+fsyncs; the request handler times client requests. All of them are
+atomics, so recording costs next to nothing.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `raftkv_term` | gauge | The latest term the node has seen |
+| `raftkv_role{role}` | gauge | 1 for the node's current role (`leader`, `follower`, `candidate`), 0 for the others |
+| `raftkv_commit_index`, `raftkv_applied_index`, `raftkv_last_log_index` | gauge | Log progress |
+| `raftkv_snapshot_index` | gauge | The last index in the node's latest snapshot |
+| `raftkv_elections_total` | counter | Elections the node started |
+| `raftkv_leader_changes_total` | counter | Times the node saw a new leader |
+| `raftkv_replication_lag_entries{peer}` | gauge | On the leader only: how many entries each follower is behind |
+| `raftkv_batch_entries` | histogram | Log entries made durable by one fsync |
+| `raftkv_fsync_seconds` | histogram | Time to persist one round |
+| `raftkv_snapshots_taken_total`, `raftkv_snapshots_installed_total` | counter | Snapshots taken locally and installed from a leader |
+| `raftkv_requests_total{operation, outcome}` | counter | Client requests by operation (`get`, `put`, `delete`, `compare_and_swap`, `register`) and outcome |
+| `raftkv_request_seconds{operation}` | histogram | Time from receiving a client request to answering it |
+
+The endpoint is a minimal HTTP/1.1 responder (`server::http`) rather than
+a web framework: one `GET` per connection is all a scraper needs.
+
+### Dashboard
+
+`raft-kv dashboard` (or `scripts/cluster.sh dashboard`) serves a page that
+asks every node for its status over gRPC twice a second. It shows each
+node's role, term, leader and log progress, and keeps a timeline of
+leader changes, new terms and nodes that stop or start answering, so a
+leader change can be watched as it happens.
+
+### Logs
+
+Nodes log with `tracing`: start-up, role changes with the term and the
+leader, snapshots, and storage errors, each tagged with the node's id.
+`RUST_LOG` sets the level.

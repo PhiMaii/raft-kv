@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>raft-kv cluster</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7;
+    --surface: #fcfcfb;
+    --ink: #0b0b0b;
+    --ink-2: #52514e;
+    --muted: #898781;
+    --hairline: #e1e0d9;
+    --track: #f0efec;
+    --leader: #2a78d6;
+    --candidate: #b26f00;
+    --critical: #d03b3b;
+    --good: #006300;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0d0d0d;
+      --surface: #1a1a19;
+      --ink: #f0efec;
+      --ink-2: #c3c2b7;
+      --muted: #898781;
+      --hairline: #2c2c2a;
+      --track: #2c2c2a;
+      --leader: #3987e5;
+      --candidate: #fab219;
+      --critical: #e66767;
+      --good: #0ca30c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 48px; }
+  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
+  h2 { font-size: 14px; margin: 32px 0 12px; color: var(--ink-2); font-weight: 600; }
+  .summary { color: var(--ink-2); margin: 0; }
+  .summary strong { color: var(--ink); font-weight: 600; }
+  .updated { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .nodes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 12px;
+    margin-top: 24px;
+  }
+  .node {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    padding: 14px 16px 16px;
+  }
+  .node.leader { border-color: var(--leader); box-shadow: inset 0 0 0 1px var(--leader); }
+  .node-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .name { font-weight: 600; }
+  .address { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .role {
+    display: inline-flex; align-items: center; gap: 6px;
+    margin: 10px 0 12px; font-size: 12px; font-weight: 600;
+    padding: 2px 8px; border-radius: 999px; border: 1px solid var(--hairline);
+    color: var(--ink-2);
+  }
+  .role::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .role.leader { color: var(--leader); border-color: var(--leader); }
+  .role.leader::before { background: var(--leader); }
+  .role.candidate { color: var(--candidate); border-color: var(--candidate); }
+  .role.candidate::before { background: var(--candidate); }
+  .role.unreachable { color: var(--critical); border-color: var(--critical); }
+  .role.unreachable::before { content: "\2715"; width: auto; height: auto; background: none; font-size: 10px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .bar { height: 4px; border-radius: 2px; background: var(--track); margin-top: 12px; overflow: hidden; }
+  .bar > span { display: block; height: 100%; background: var(--ink-2); border-radius: 2px; transition: width 0.3s; }
+  .node.leader .bar > span { background: var(--leader); }
+  .bar-label { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .timeline {
+    background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px;
+    list-style: none; margin: 0; padding: 4px 0; max-height: 360px; overflow-y: auto;
+  }
+  .timeline li { display: flex; gap: 16px; padding: 7px 16px; border-top: 1px solid var(--hairline); }
+  .timeline li:first-child { border-top: none; }
+  .timeline time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .timeline .empty { color: var(--muted); }
+  .tag { font-weight: 600; }
+  .tag.leader { color: var(--leader); }
+  .tag.down { color: var(--critical); }
+  .tag.up { color: var(--good); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 24px; }
+  code { font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>raft-kv cluster</h1>
+  <p class="summary" id="summary">Connecting&hellip;</p>
+  <div class="updated" id="updated"></div>
+  <div class="nodes" id="nodes" aria-live="polite"></div>
+  <h2>Timeline</h2>
+  <ol class="timeline" id="timeline"><li class="empty">Changes in leadership and reachability appear here.</li></ol>
+  <p class="hint">Try <code>scripts/cluster.sh kill N</code> on the leader and watch a new one take over.</p>
+</main>
+<script>
+const nodesEl = document.getElementById("nodes");
+const timelineEl = document.getElementById("timeline");
+let previous = null;
+let events = 0;
+// The id each address reported last, so a node that stops answering keeps
+// its name.
+const knownIds = {};
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  for (const child of children) node.append(child);
+  return node;
+}
+
+function log(parts) {
+  if (events === 0) timelineEl.textContent = "";
+  events += 1;
+  const time = new Date().toLocaleTimeString([], { hour12: false });
+  const item = el("li", {}, el("time", {}, time));
+  const text = el("span");
+  for (const part of parts) {
+    text.append(typeof part === "string" ? part : el("span", { class: "tag " + part.kind }, part.text));
+  }
+  item.append(text);
+  timelineEl.prepend(item);
+}
+
+function label(node) {
+  const id = node.id ?? knownIds[node.address];
+  return id !== undefined ? "Node " + id : node.address;
+}
+
+function diff(nodes) {
+  const leader = nodes.find(n => n.reachable && n.role === "leader");
+  const before = previous && previous.find(n => n.reachable && n.role === "leader");
+  if (leader && (!before || before.id !== leader.id || before.term !== leader.term)) {
+    log([{ kind: "leader", text: label(leader) }, " is leader in term " + leader.term]);
+  }
+  if (previous) {
+    nodes.forEach((node, i) => {
+      const old = previous[i];
+      if (old.reachable && !node.reachable) {
+        log([{ kind: "down", text: label(old) }, " stopped answering"]);
+      } else if (!old.reachable && node.reachable) {
+        log([{ kind: "up", text: label(node) }, " is answering again"]);
+      }
+    });
+  }
+  previous = nodes;
+}
+
+function render(nodes) {
+  const maxIndex = Math.max(1, ...nodes.filter(n => n.reachable).map(n => n.last));
+  const reachable = nodes.filter(n => n.reachable);
+  const leader = reachable.find(n => n.role === "leader");
+  const summary = document.getElementById("summary");
+  summary.textContent = "";
+  summary.append(
+    leader ? el("strong", {}, "Node " + leader.id + " leads") : el("strong", {}, "No leader"),
+    leader ? ` in term ${leader.term} · ` : " · ",
+    `${reachable.length} of ${nodes.length} nodes answering`,
+  );
+  document.getElementById("updated").textContent =
+    "Updated " + new Date().toLocaleTimeString([], { hour12: false });
+
+  nodesEl.textContent = "";
+  for (const node of nodes) {
+    const role = node.reachable ? node.role : "unreachable";
+    const card = el("section", { class: "node " + role, "aria-label": label(node) });
+    card.append(
+      el("div", { class: "node-head" },
+        el("span", { class: "name" }, label(node)),
+        el("span", { class: "address" }, node.address)),
+      el("span", { class: "role " + role }, role[0].toUpperCase() + role.slice(1)),
+    );
+    if (node.reachable) {
+      const rows = [["Term", node.term], ["Leader", node.leader ?? "unknown"],
+                    ["Commit", node.commit], ["Applied", node.applied], ["Last index", node.last]];
+      const list = el("dl");
+      for (const [name, value] of rows) list.append(el("dt", {}, name), el("dd", {}, String(value)));
+      const share = Math.min(100, (node.applied / maxIndex) * 100);
+      const bar = el("div", { class: "bar", role: "img",
+        "aria-label": `applied ${node.applied} of ${maxIndex}` }, el("span"));
+      bar.firstChild.style.width = share.toFixed(1) + "%";
+      card.append(list, bar, el("div", { class: "bar-label" }, `applied ${node.applied} of ${maxIndex}`));
+    } else {
+      card.append(el("dl", {}, el("dt", {}, "Status"), el("dd", {}, "no answer")));
+    }
+    nodesEl.append(card);
+  }
+}
+
+async function poll() {
+  try {
+    const response = await fetch("/api/status", { cache: "no-store" });
+    const nodes = await response.json();
+    for (const node of nodes) if (node.reachable) knownIds[node.address] = node.id;
+    diff(nodes);
+    render(nodes);
+  } catch (error) {
+    document.getElementById("summary").textContent = "The dashboard server is not answering.";
+  }
+  setTimeout(poll, 500);
+}
+poll();
+</script>
+</body>
+</html>

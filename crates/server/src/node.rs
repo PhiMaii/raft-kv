@@ -11,7 +11,8 @@
 //! the finished snapshot comes back through a channel.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kv::{Command, Envelope, KvStore, Response};
 use raft_core::{
@@ -22,6 +23,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::MissedTickBehavior;
 use tracing::{debug, info, warn};
 use transport::{ApiError, LeaderHint, Member, NodeStatus, Peer};
+
+use crate::metrics::Metrics;
 
 /// The most messages or requests taken from a channel before the node
 /// persists and sends. Everything handled in one round shares one fsync.
@@ -86,6 +89,7 @@ pub(crate) struct Node {
     snapshotting: bool,
     /// Whether to send a leader's replication messages before persisting.
     send_before_persist: bool,
+    metrics: Arc<Metrics>,
     /// Where serialized snapshots arrive: the index they were taken at and
     /// their data.
     snapshots: mpsc::Sender<(LogIndex, Vec<u8>)>,
@@ -117,6 +121,7 @@ impl Node {
             snapshot_threshold: u64::MAX,
             snapshotting: false,
             send_before_persist: false,
+            metrics: Metrics::new(),
             snapshots,
             finished_snapshots: Some(finished_snapshots),
         }
@@ -132,6 +137,12 @@ impl Node {
     /// Sends a leader's replication messages before persisting each round
     /// (see `raft_core::Message::may_send_before_persisting`). Safe because
     /// the loop finishes persisting before it hands Raft anything else.
+    /// Reports to `metrics` instead of a private set.
+    pub(crate) fn with_metrics(mut self, metrics: Arc<Metrics>) -> Self {
+        self.metrics = metrics;
+        self
+    }
+
     pub(crate) fn with_send_before_persist(mut self, enabled: bool) -> Self {
         self.send_before_persist = enabled;
         self
@@ -242,7 +253,14 @@ impl Node {
             }
             // fsync blocks; tell the runtime so it can move other tasks to
             // another thread meanwhile.
+            let durable =
+                ready.hard_state.is_some() || ready.snapshot.is_some() || !ready.entries.is_empty();
+            let started = Instant::now();
             tokio::task::block_in_place(|| self.storage.persist(&ready))?;
+            if durable {
+                self.metrics
+                    .persisted(ready.entries.len(), started.elapsed());
+            }
             self.send(std::mem::take(&mut ready.messages));
             if let Some(snapshot) = &ready.snapshot {
                 self.kv = KvStore::restore(*self.kv.config(), &snapshot.data).map_err(|error| {
@@ -253,6 +271,7 @@ impl Node {
                     }
                 })?;
                 self.applied_bytes = 0;
+                self.metrics.snapshot_installed();
                 info!(
                     index = snapshot.index.0,
                     bytes = snapshot.data.len(),
@@ -285,6 +304,7 @@ impl Node {
             self.maybe_snapshot();
         }
         self.observe_role();
+        self.metrics.observe(&self.raft);
         Ok(())
     }
 
@@ -313,6 +333,7 @@ impl Node {
             Ok(snapshot) => {
                 let keep_from = self.raft.log().first_index();
                 tokio::task::block_in_place(|| self.storage.save_snapshot(&snapshot, keep_from))?;
+                self.metrics.snapshot_taken();
                 info!(
                     index = index.0,
                     bytes = snapshot.data.len(),
@@ -360,6 +381,15 @@ impl Node {
     fn observe_role(&mut self) {
         let current = (self.raft.role(), self.raft.term(), self.raft.leader_id());
         if current != self.observed {
+            // A higher term in which this node is not a follower means it
+            // started an election for that term (a single node may win it
+            // in the same round).
+            if current.1 > self.observed.1 && current.0 != Role::Follower {
+                self.metrics.election_started();
+            }
+            if current.2.is_some() && current.2 != self.observed.2 {
+                self.metrics.leader_changed();
+            }
             let (role, term, leader) = current;
             let leader = leader.map_or_else(|| "unknown".to_owned(), |id| id.0.to_string());
             info!(?role, term = term.0, %leader, "role changed");

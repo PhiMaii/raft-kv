@@ -28,31 +28,31 @@ services:
     <<: *node
     hostname: node1
     command: ["server", "--config", "/etc/raft-kv/node1.toml", "--init"]
-    ports: ["7001:7001"]
+    ports: ["7001:7001", "9101:9100"]
     volumes: ["node1:/data"]
   node2:
     <<: *node
     hostname: node2
     command: ["server", "--config", "/etc/raft-kv/node2.toml", "--init"]
-    ports: ["7002:7001"]
+    ports: ["7002:7001", "9102:9100"]
     volumes: ["node2:/data"]
   node3:
     <<: *node
     hostname: node3
     command: ["server", "--config", "/etc/raft-kv/node3.toml", "--init"]
-    ports: ["7003:7001"]
+    ports: ["7003:7001", "9103:9100"]
     volumes: ["node3:/data"]
   node4:
     <<: *node
     hostname: node4
     command: ["server", "--config", "/etc/raft-kv/node4.toml", "--init"]
-    ports: ["7004:7001"]
+    ports: ["7004:7001", "9104:9100"]
     volumes: ["node4:/data"]
   node5:
     <<: *node
     hostname: node5
     command: ["server", "--config", "/etc/raft-kv/node5.toml", "--init"]
-    ports: ["7005:7001"]
+    ports: ["7005:7001", "9105:9100"]
     volumes: ["node5:/data"]
 
 volumes:

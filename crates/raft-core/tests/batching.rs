@@ -226,3 +226,16 @@ fn only_answers_that_show_progress_send_more() {
     ack(&mut raft, N2, 3);
     assert_eq!(appends_to(&raft.take_ready().messages, N2), vec![vec![4]]);
 }
+
+#[test]
+fn the_leader_reports_how_far_each_follower_has_replicated() {
+    let mut raft = leader(|_| {});
+    raft.propose(vec![1]).expect("leader");
+    let _ = raft.take_ready();
+    ack(&mut raft, N2, 2);
+    let followers: Vec<_> = raft.followers().collect();
+    assert_eq!(followers, vec![(N2, LogIndex(2)), (N3, LogIndex(1))]);
+
+    let follower = Raft::new(Config::new(N2, vec![N1, N3], 7)).expect("valid config");
+    assert_eq!(follower.followers().count(), 0);
+}

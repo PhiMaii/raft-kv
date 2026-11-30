@@ -2,6 +2,7 @@
 id = 5
 listen = "127.0.0.1:7005"
 data_dir = "data/node5"
+metrics_listen = "127.0.0.1:9105"
 
 [[peers]]
 id = 1
