@@ -384,6 +384,15 @@ impl Raft {
         self.last_applied
     }
 
+    /// While leader: each follower and the highest entry known to be
+    /// replicated on it. Empty on followers and candidates.
+    pub fn followers(&self) -> impl Iterator<Item = (NodeId, LogIndex)> + '_ {
+        self.progress
+            .iter()
+            .filter(|_| self.role == Role::Leader)
+            .map(|(&peer, progress)| (peer, progress.match_index))
+    }
+
     /// The latest snapshot, taken by this node or received from a leader.
     pub fn snapshot(&self) -> Option<&Snapshot> {
         self.snapshot.as_ref()
