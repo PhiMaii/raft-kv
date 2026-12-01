@@ -61,7 +61,7 @@ jobs:
             --mutation-stats nightly/nightly-mutations/mutations.json
       - name: Assemble the site
         run: cp -r target/doc docs/book/api
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v4
         with:
           path: docs/book
